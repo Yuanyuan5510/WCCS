@@ -28,7 +28,7 @@ command -v xcrun >/dev/null 2>&1 || { echo "xcrun not found (macOS only)" >&2; e
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
-mkdir -p "$DIST" "$WORK/device" "$WORK/sim-arm64" "$WORK/sim-x86_64"
+mkdir -p "$DIST" "$WORK/device" "$WORK/sim" "$WORK/sim-arm64" "$WORK/sim-x86_64"
 
 compile() { # <sdk> <target-triple> <object>
   local sdk="$1" triple="$2" obj="$3" sysroot
