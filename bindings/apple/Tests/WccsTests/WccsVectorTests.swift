@@ -73,7 +73,7 @@ final class WccsVectorTests: XCTestCase {
     }
 
     func testErrorMappingAndAbi() {
-        XCTAssertEqual(Wccs.abiVersion(), 1)
+        XCTAssertEqual(Wccs.abiVersion, 1)
         XCTAssertEqual(Wccs.errorString(0), "OK")
     }
 

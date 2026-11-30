@@ -1,5 +1,7 @@
 // WCCS Android library: Prefab AAR publishing (work1.md section 3.1).
 // SPDX-License-Identifier: Apache-2.0
+import org.gradle.api.publish.maven.MavenPublication
+
 plugins {
     id("com.android.library") version "8.6.1"
     `maven-publish`
@@ -66,6 +68,6 @@ publishing {
         }
     }
     repositories {
-        maven { url = uri(layout.buildDirectory.dir("repo")) }
+        maven { url = uri(layout.buildDirectory.dir("repo").get().asFile) }
     }
 }

@@ -348,7 +348,9 @@ jobs:
 
       - name: Gradle failure diagnostics
         if: failure()
-        run: python3 tools/ci_tail.py bindings/android/gradle.log 200
+        run: |
+          python3 tools/ci_tail.py bindings/android/gradle.log --marker "What went wrong:"
+          python3 tools/ci_tail.py bindings/android/gradle.log 40
 
       - name: Verify 16 KB page alignment
         shell: bash
