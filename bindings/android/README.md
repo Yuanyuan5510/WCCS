@@ -29,9 +29,10 @@ gradle assembleRelease          # Gradle 8.7+, JDK 17, Android SDK 35, NDK r27
 gradle publishReleasePublicationToMavenLocal
 ```
 
-`build.gradle.kts` sets `buildFeatures.prefab = true` and `prefabPublishing`,
-so the AAR contains `prefab/prefab.json`, `prefab/modules/wccs/module.json`
-and the public header. Downstream native code simply does:
+`build.gradle.kts` enables `buildFeatures.prefabPublishing` and declares the
+module under `android.prefab`, so the AAR contains `prefab/prefab.json`,
+`prefab/modules/wccs/module.json` and the public header. Downstream native
+code simply does:
 
 ```cmake
 find_package(wccs REQUIRED CONFIG)

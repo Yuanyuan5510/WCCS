@@ -52,8 +52,9 @@ random. `bindings/java` deliberately does not expose `wccs_new`.
 
 ## 4. Android
 
-- **Prefab AAR**, not "a zip with .so files": `build.gradle.kts` sets
-  `buildFeatures.prefab = true` and `prefabPublishing`, so downstream does
+- **Prefab AAR**, not "a zip with .so files": `build.gradle.kts` enables
+  `buildFeatures.prefabPublishing` and declares the module under
+  `android.prefab` (AGP 8.x DSL), so downstream does
   `find_package(wccs REQUIRED CONFIG)` with no manual header/`.so` copying.
 - ABIs: `arm64-v8a`, `x86_64`, `armeabi-v7a`.
 - **16 KB page alignment** is passed explicitly:

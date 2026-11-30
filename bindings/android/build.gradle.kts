@@ -21,8 +21,14 @@ android {
 
     // Prefab exposes a CMake config so downstream native code can use
     // find_package(wccs REQUIRED CONFIG) without copying headers or .so files.
-    buildFeatures { prefab = true }
-    prefabPublishing {
+    // AGP 8.x: publishing is a build feature, and the exported module is
+    // declared under android.prefab. The old android.prefabPublishing { }
+    // block no longer exists in the Kotlin DSL.
+    buildFeatures {
+        prefab = true
+        prefabPublishing = true
+    }
+    prefab {
         create("wccs") {
             headers = "src/main/cpp/vendor/include"
         }
