@@ -579,6 +579,32 @@ out:
     return (e == WCCS_OK) ? i : -1;
 }
 
+/* ABI 1 append (1.0.3). One boundary crossing, N core draws. Intentionally
+ * a plain loop: batching must not introduce a second source of randomness
+ * or change the pinned vector. See docs/CONTRACT.md section 7. */
+int32_t wccs_sample_batch(wccs_ctx *c, int32_t *out, int32_t count, int32_t *err)
+{
+    int32_t k;
+
+    if (!c) { if (err) *err = WCCS_E_NULL; return -1; }
+    if (count < 0 || (count > 0 && !out)) {
+        if (err) *err = WCCS_E_INVAL;
+        return -1;
+    }
+    if (err) *err = WCCS_OK;
+
+    for (k = 0; k < count; ++k) {
+        int32_t le = WCCS_OK;
+        int32_t idx = wccs_sample(c, &le);
+        if (le != WCCS_OK) {
+            if (err) *err = le;
+            return k;
+        }
+        out[k] = idx;
+    }
+    return count;
+}
+
 int32_t wccs_abi_version(void) { return WCCS_ABI_VERSION; }
 
 const char* wccs_error_string(int32_t err)

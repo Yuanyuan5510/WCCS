@@ -1,0 +1,4 @@
+module WccsC {
+    header "wccs.h"
+    export *
+}

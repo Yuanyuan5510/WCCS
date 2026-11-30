@@ -42,7 +42,10 @@ enum {
 #    define WCCS_API __declspec(dllimport)
 #  endif
 #elif defined(__GNUC__)
-#  define WCCS_API __attribute__((visibility("default")))
+/* `used` keeps the symbol in the final image when the C core is linked
+ * statically into an app (iOS / Flutter), where the only reference comes
+ * from a runtime Dart/Swift lookup. See work1.md section 4.1. */
+#  define WCCS_API __attribute__((visibility("default"))) __attribute__((used))
 #else
 #  define WCCS_API
 #endif
@@ -106,6 +109,19 @@ WCCS_API int32_t     wccs_last_error(const wccs_ctx *c);
  * toggle itself is not thread-safe. See docs/CONTRACT.md section 5. */
 WCCS_API int32_t wccs_stream_check(int32_t mode);
 WCCS_API int32_t wccs_stream_check_mode(void);
+
+/* Batch convenience appended in 1.0.3 (ABI 1, append-only).
+ * Runs up to `count` wccs_sample() calls inside a single ABI boundary and
+ * writes the indices to `out`. Returns the number of successful draws; on
+ * error it returns the number already completed and sets *err.
+ *
+ * This is deliberately a thin loop over wccs_sample: no RNG state is managed
+ * here, so a batch of N draws produces exactly the same sequence as N
+ * separate wccs_sample calls. It exists so high-frequency callers on
+ * Java FFM / JNI / Swift / Dart FFI pay the boundary cost only once.
+ * `out` may be NULL only when count == 0. */
+WCCS_API int32_t wccs_sample_batch(
+    wccs_ctx *c, int32_t *out, int32_t count, int32_t *err);
 
 #ifdef __cplusplus
 }

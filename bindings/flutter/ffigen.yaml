@@ -1,0 +1,16 @@
+# FFIgen configuration for the WCCS C ABI.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Official generator route (work1.md section 4.1):
+#   dart run ffigen --config ffigen.yaml
+# The checked-in lib/src/bindings.dart is a minimal equivalent snapshot; the
+# runtime behaviour is validated by test/wccs_test.dart against the pinned
+# C vector, so a stale snapshot cannot go unnoticed.
+name: WccsBindings
+description: Bindings for the WCCS weighted credit-cooldown sampler C ABI.
+output: 'lib/src/bindings.dart'
+headers:
+  entry-points:
+    - 'src/wccs.h'
+  include-directives:
+    - 'src/wccs.h'

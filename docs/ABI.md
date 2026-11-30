@@ -33,6 +33,7 @@ authoritative over the manual and governs every binding test vector.
 | `wccs_pcg64_init` / `wccs_pcg64_next` | Reference PRNG, useful when building a custom `wccs_rng_t`. |
 | `wccs_stream_check` | Enable the optional duplicate `(seed, stream_id)` detector; returns the previous mode (`0` off, `1` warn, `2` error). See `CONTRACT.md` §5. |
 | `wccs_stream_check_mode` | Read the current detector mode. |
+| `wccs_sample_batch` | **Added 1.0.3 (append-only).** Runs up to `count` `wccs_sample` calls in one ABI boundary, writes indices to `out`, returns the number completed. Bit-identical to repeated single calls; `out` may be `NULL` only when `count == 0`. |
 
 ## Error codes (stable, append only)
 
@@ -57,6 +58,10 @@ Binding-layer exception mapping (§5.3):
 | Python | `wccs.WccsError` |
 | C# | `Wccs.WccsException` |
 | Node.js | `WccsError` |
+| Java (FFM) | `WccsException` (`code()`) |
+| Android (JNI) | `WccsException` (`code()`) |
+| Swift | `WccsError.core(code:)` |
+| Dart | `WccsException` (`code`) |
 
 ## Parameters
 
@@ -96,11 +101,24 @@ Serial reuse of a key (free, then construct again) is always legal. See
 - Static linking: define `WCCS_STATIC` → plain declarations.
   `wccs_static` exported by CMake propagates this definition automatically.
 
+## Symbol visibility (Android / Apple / Flutter)
+
+On GCC/Clang targets `WCCS_API` expands to
+
+```c
+__attribute__((visibility("default"))) __attribute__((used))
+```
+
+`visibility("default")` is needed for `dlsym` / `DynamicLibrary.process()`;
+`used` stops the linker from stripping exports that are only referenced at
+runtime by Dart or Swift (iOS static linking). MSVC targets are unaffected.
+
 ## Version lock
 
 The root [`VERSION`](../VERSION) file is the single source of truth. All
-binding packages (`pyproject.toml`, `Cargo.toml`, `package.json`) are at
-`1.0.2` and target ABI 1; `CMakeLists.txt` reads `VERSION` directly.
+binding packages (`pyproject.toml`, `Cargo.toml`, `package.json`, the Java
+`pom.xml`, the Android Gradle module and the Flutter `pubspec.yaml`) are at
+`1.0.3` and target ABI 1; `CMakeLists.txt` reads `VERSION` directly.
 
 CI enforces the rule before building anything:
 
@@ -109,4 +127,4 @@ CI enforces the rule before building anything:
 
 A mismatch fails the `version gate` job, so no artifact and no release is
 produced. Any ABI bump requires a coordinated major-version bump here and in
-all six packages (§6).
+every package manifest (§6).

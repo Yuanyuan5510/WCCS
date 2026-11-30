@@ -49,7 +49,7 @@ produce identical sequences by design.
 
 ## Reproducibility
 
-The pinned L2 vector shared by all six bindings:
+The pinned L2 vector shared by every binding:
 
 ```text
 seed=42, stream_id=0, n=10, w=all 1, L=3, beta_q=0, alpha_q=0, R=1000

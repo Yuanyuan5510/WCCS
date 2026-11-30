@@ -42,6 +42,26 @@ jobs:
           PY=$(python -c "import tomllib;print(tomllib.load(open('bindings/python/pyproject.toml','rb'))['project']['version'])")
           RS=$(python -c "import tomllib;print(tomllib.load(open('bindings/rust/Cargo.toml','rb'))['package']['version'])")
           JS=$(python -c "import json;print(json.load(open('bindings/node/package.json'))['version'])")
+          JAVA=$(python - <<'PY'
+          import xml.etree.ElementTree as ET
+          ns = {'m': 'http://maven.apache.org/POM/4.0.0'}
+          root = ET.parse('bindings/java/pom.xml').getroot()
+          print(root.find('m:version', ns).text.strip())
+          PY
+          )
+          ANDROID=$(python - <<'PY'
+          import re
+          text = open('bindings/android/build.gradle.kts', encoding='utf-8').read()
+          vals = set(re.findall(r'version\s*=\s*"([^"]+)"', text))
+          print(vals.pop() if len(vals) == 1 else ','.join(sorted(vals)))
+          PY
+          )
+          FLUTTER=$(python - <<'PY'
+          import re
+          text = open('bindings/flutter/pubspec.yaml', encoding='utf-8').read()
+          print(re.search(r'^version:\s*(\S+)', text, re.M).group(1))
+          PY
+          )
 
           fail=0
           check() {
@@ -55,6 +75,9 @@ jobs:
           check pyproject.toml "$PY"
           check Cargo.toml "$RS"
           check package.json "$JS"
+          check java/pom.xml "$JAVA"
+          check android/build.gradle.kts "$ANDROID"
+          check flutter/pubspec.yaml "$FLUTTER"
           test "$fail" -eq 0
 
           # CMakeLists.txt reads VERSION directly, so the C/C++ SDK cannot drift.
@@ -219,11 +242,208 @@ jobs:
       - name: Node dependencies
         run: npm ci --prefix bindings/node
 
+      - name: Vendored C core is byte-identical to src/
+        run: python tools/sync_native_sources.py --check
+
       - name: Cross-language consistency (SHA-256 fixed vector)
         run: python tests/run_cross_lang.py
 
       - name: Node CJS + ESM loaders
         run: npm test --prefix bindings/node
+
+  # ---------------------------------------------------------------- stage 2b
+  # Java / mobile surfaces (work1.md). Each job reproduces the pinned L2
+  # vector through its own binding, and the build artefacts are attached to
+  # the GitHub Release on a tag.
+  java:
+    name: java (JDK 22 / Panama FFM)
+    needs: [version-check, core]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '22'
+
+      - name: FFM downcall table matches include/wccs.h
+        run: python3 tools/check_java_ffi.py
+
+      - name: Build C core
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DWCCS_BUILD_TESTS=OFF
+          cmake --build build --parallel 4
+
+      - name: Unit tests (L2 fixed vector)
+        env:
+          WCCS_LIBRARY_PATH: ${{ github.workspace }}/build/libwccs.so
+        run: mvn -q -f bindings/java/pom.xml test
+
+      - name: Package JAR
+        env:
+          WCCS_LIBRARY_PATH: ${{ github.workspace }}/build/libwccs.so
+        run: |
+          mvn -q -f bindings/java/pom.xml -DskipTests package
+          mkdir -p dist/java
+          cp bindings/java/target/wccs-*.jar dist/java/
+          ls -l dist/java
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wccs-java
+          path: dist/java/*.jar
+          retention-days: 14
+          if-no-files-found: error
+
+  android:
+    name: android (JNI + Prefab AAR)
+    needs: [version-check, core]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Host-JVM JNI fixed vector (L2)
+        run: python tools/verify_android_jni.py
+
+      - name: Install Android SDK packages
+        run: |
+          set -euo pipefail
+          SDKM="$(command -v sdkmanager || true)"
+          if [ -z "$SDKM" ]; then
+            SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          yes | "$SDKM" --licenses > /dev/null 2>&1 || true
+          "$SDKM" --install "platforms;android-35" "build-tools;35.0.0" \
+                  "ndk;27.0.12077973" > /dev/null
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Assemble Prefab AAR
+        working-directory: bindings/android
+        run: gradle --no-daemon --stacktrace assembleRelease
+
+      - name: Verify 16 KB page alignment
+        shell: bash
+        run: |
+          set -euo pipefail
+          found=0
+          while IFS= read -r so; do
+            found=1
+            aligns=$(readelf -lW "$so" | awk '/LOAD/ {print $NF}' | sort -u)
+            echo "$so -> $aligns"
+            if [ "$aligns" != "0x4000" ]; then
+              echo "::error::$so is not 16 KB aligned ($aligns)"
+              exit 1
+            fi
+          done < <(find bindings/android/build -name 'libwccs.so')
+          if [ "$found" -eq 0 ]; then
+            echo "::error::no libwccs.so produced"
+            exit 1
+          fi
+
+      - name: Verify Prefab payload
+        shell: bash
+        run: |
+          set -euo pipefail
+          AAR=$(ls bindings/android/build/outputs/aar/*.aar | head -1)
+          echo "AAR: $AAR"
+          unzip -l "$AAR" | tee /tmp/aar.txt
+          grep -q 'prefab/prefab.json' /tmp/aar.txt
+          grep -q 'prefab/modules/wccs/module.json' /tmp/aar.txt
+          grep -q 'wccs.h' /tmp/aar.txt
+          grep -q 'jni/arm64-v8a/libwccs.so' /tmp/aar.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wccs-android
+          path: bindings/android/build/outputs/aar/*.aar
+          retention-days: 14
+          if-no-files-found: error
+
+  apple:
+    name: apple (swift + xcframework)
+    needs: [version-check, core]
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: swift test (L2 fixed vector)
+        working-directory: bindings/apple
+        run: swift test
+
+      - name: Build XCFramework + distribution artefacts
+        run: bash tools/build_xcframework.sh
+
+      - name: Verify distribution payloads
+        run: |
+          set -euo pipefail
+          ls -l dist/apple
+          test -f dist/apple/WccsC.xcframework.zip
+          test -f dist/apple/Wccs-pod.zip
+          test -f dist/apple/spm/Package.swift
+          ls dist/apple/WccsC.xcframework
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wccs-apple
+          path: |
+            dist/apple/WccsC.xcframework.zip
+            dist/apple/Wccs-pod.zip
+            dist/apple/spm/Package.swift
+          retention-days: 14
+          if-no-files-found: error
+
+  flutter:
+    name: flutter (dart:ffi)
+    needs: [version-check, core]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Build host native library
+        run: |
+          gcc -O2 -std=c99 -Wall -Wextra -Werror -shared -fPIC \
+              -Iinclude src/wccs.c -o libwccs.so
+
+      - name: flutter test (L2 fixed vector)
+        working-directory: bindings/flutter
+        env:
+          WCCS_LIBRARY_PATH: ${{ github.workspace }}/libwccs.so
+        run: |
+          flutter pub get
+          flutter test
+
+      - name: Package plugin sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(tr -d '[:space:]' < VERSION)
+          mkdir -p dist/flutter
+          python3 -c "import shutil;shutil.make_archive('dist/flutter/wccs-flutter-$VERSION','zip','bindings/flutter')"
+          ls -l dist/flutter
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wccs-flutter
+          path: dist/flutter/*.zip
+          retention-days: 14
+          if-no-files-found: error
 
   # ---------------------------------------------------------------- stage 3
   wasm:
@@ -482,7 +702,7 @@ jobs:
   # ---------------------------------------------------------------- stage 5
   release:
     name: publish GitHub Release
-    needs: [package, package-32bit, wasm]
+    needs: [package, package-32bit, wasm, java, android, apple, flutter]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-22.04
     permissions:

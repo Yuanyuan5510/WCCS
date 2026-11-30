@@ -220,8 +220,10 @@ reviewer does not mistake them for regressions.
 
 ## 7. Test vectors and reproducibility
 
-The pinned L2 vector is defined here and **all seven binding entry points
-must reproduce it**:
+The pinned L2 vector is defined here and **every binding entry point must
+reproduce it** — the seven in `tests/run_cross_lang.py` (C, C++, Rust,
+Python, C#, Node CJS/ESM) plus Java FFM, Android JNI, Swift and Dart, which
+run in their own CI jobs:
 
 ```text
 seed = 42, stream_id = 0, n = 10, w = all 1,
@@ -232,6 +234,13 @@ SHA-256 of the first 100 indices (100 consecutive uint8 bytes):
 
 `tests/vectors/v1.txt` stores the same 100 indices and digest.
 `tests/run_cross_lang.py` compares every binding against this file.
+
+`wccs_sample_batch` (added in 1.0.3) is defined as **N successive
+`wccs_sample` calls**. It consumes exactly one PCG64 word per draw, so a
+batch and a loop of single calls are bit-identical; `test_core.c::t_sample_batch`
+asserts that equality and that `step` advances by exactly `count`. This is
+what lets Java FFM / JNI / Swift / Dart cross their FFI boundary once per
+batch without changing the sequence.
 
 The vector configuration uses `beta_q = 0` and `L < n`, so none of the
 section 2 reference-counting path, section 3 floor, or section 4 reset path
@@ -247,6 +256,7 @@ Contract regression coverage:
 | 4 | `L >= n` has zero consecutive repeats and each `n`-block is a permutation |
 | 5 | duplicate-key detection, serial reuse, distinct keys |
 | 6 | frequency under strict cooldown is documented, not asserted as `w_i/Σw` |
+| 7 | `wccs_sample_batch` equals N single draws and advances `step` by N |
 
 `tests/probe_duplicates.c` implements sections 2–4 and 6; it includes
 `src/wccs.c` directly to observe internal state. `tests/test_core.c` covers
@@ -263,10 +273,15 @@ changed): `WCCS_E_STREAM_CONFLICT = 7`, `wccs_stream_check`,
 `wccs_stream_check_mode`. The behaviour rulings in sections 2–4 are likewise
 part of ABI 1's behavioural contract.
 
+ABI 1 additions in v1.0.3 (append-only): `wccs_sample_batch`. `WCCS_API` also
+gained `visibility("default")` + `used` on GCC/Clang so statically linked
+iOS/Dart builds can resolve the symbols at runtime; that is an export-macro
+change, not an ABI change. Neither affects the pinned vector.
+
 Any future behaviour change **must** in the same change:
 
 1. update this file;
 2. recompute `tests/vectors/v1.txt` if the pinned vector is affected;
 3. update the digest in `README.md`, `tests/test_vector.c` and every binding
    test;
-4. bump `VERSION` and all six package manifests together (see `ABI.md`).
+4. bump `VERSION` and every package manifest together (see `ABI.md`).

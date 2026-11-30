@@ -314,6 +314,53 @@ static void t_stream_conflict(void)
     CHECK(wccs_stream_check_mode() == 0, "detector restored to off");
 }
 
+/* ABI 1 append (1.0.3): batching must be bit-identical to repeated
+ * wccs_sample calls, because mobile bindings cross the FFI boundary only
+ * once per batch. */
+static void t_sample_batch(void)
+{
+    uint64_t w[10];
+    int32_t out[100], single[100];
+    int32_t err = 0;
+    int i;
+    wccs_ctx *a, *b;
+
+    for (i = 0; i < 10; ++i) w[i] = 1;
+
+    a = wccs_new_default(10, w, 3, 0, 0, 1000, 42, 0, &err);
+    CHECK(a != NULL && err == WCCS_OK, "batch ctx created");
+
+    err = -1;
+    CHECK(wccs_sample_batch(a, out, 100, &err) == 100, "batch returns 100 draws");
+    CHECK(err == WCCS_OK, "batch error is OK");
+    CHECK(wccs_step(a) == 100, "batch advances step by 100");
+    for (i = 0; i < 100; ++i)
+        CHECK(out[i] >= 0 && out[i] < 10, "batch index in range");
+
+    b = wccs_new_default(10, w, 3, 0, 0, 1000, 42, 0, &err);
+    CHECK(b != NULL && err == WCCS_OK, "single ctx created");
+    for (i = 0; i < 100; ++i) single[i] = wccs_sample(b, &err);
+    CHECK(err == WCCS_OK, "single draws ok");
+    for (i = 0; i < 100; ++i)
+        CHECK(out[i] == single[i], "batch equals repeated single draws");
+
+    err = -1;
+    CHECK(wccs_sample_batch(a, NULL, 0, &err) == 0 && err == WCCS_OK,
+          "zero-count batch with NULL out is valid");
+    err = 0;
+    CHECK(wccs_sample_batch(a, out, -1, &err) == -1 && err == WCCS_E_INVAL,
+          "negative count rejected");
+    err = 0;
+    CHECK(wccs_sample_batch(a, NULL, 10, &err) == -1 && err == WCCS_E_INVAL,
+          "NULL out with positive count rejected");
+    err = 0;
+    CHECK(wccs_sample_batch(NULL, out, 10, &err) == -1 && err == WCCS_E_NULL,
+          "NULL context rejected");
+
+    wccs_free(a);
+    wccs_free(b);
+}
+
 int main(void)
 {
     RUN("reproducibility",              t_reproducibility);
@@ -327,6 +374,7 @@ int main(void)
     RUN("helpers",                      t_helpers);
     RUN("32-bit capacity guard",        t_capacity);
     RUN("stream conflict detector",     t_stream_conflict);
+    RUN("sample_batch (ABI 1 append)",  t_sample_batch);
     printf("\n%d checks, %d failures\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

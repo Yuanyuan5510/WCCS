@@ -33,6 +33,8 @@ errors.
   sequence on every language and platform. No floating point anywhere.
 - **Stable C ABI**: opaque handle, append-only error codes, no exceptions
   across the boundary.
+- **Batch draws**: `wccs_sample_batch` (1.0.3) fills N indices in one ABI
+  call — one FFM/JNI/FFI boundary crossing for Java, Android, Swift and Dart.
 
 ## Algorithm
 
@@ -112,16 +114,36 @@ build` (set the prefix at **configure** time — `wccs.pc` embeds it).
 of under-allocating. The L2 fixed vector is identical on 32-bit and 64-bit;
 CI asserts it with `gcc -m32` (i686) and MSVC `-A Win32` (x86).
 
+### JVM and mobile (1.0.3)
+
+| Target | Mechanism | Package |
+|---|---|---|
+| Java desktop / JVM (JDK 22+) | Panama FFM downcalls | `bindings/java` (Maven) |
+| Android (ART / NDK) | JNI + **Prefab AAR** | `bindings/android` |
+| iOS / macOS | static C archive → **XCFramework** | `bindings/apple` (SPM / CocoaPods) |
+| Flutter (Android + iOS) | `dart:ffi` | `bindings/flutter` (pub) |
+
+All four call `wccs_new_default`, so the RNG stays in the C core and the
+pinned L2 vector is reproduced on each. Android libraries are linked with
+`-Wl,-z,max-page-size=16384` for Android 15+ 16 KB pages. See
+[`docs/JAVA_MOBILE.md`](docs/JAVA_MOBILE.md) for the full matrix, review
+checklist and KMP/RN follow-up routes.
+
 ## Quick start by language
 
 ### Install from package registries
 
 ```bash
-dotnet add package Wccs --version 1.0.2
+dotnet add package Wccs --version 1.0.3
 cargo add wccs
 npm i @yuanyuan5510/wccs
 pip install wccs
 ```
+
+Java, Android, iOS and Flutter are **source-distributed** in 1.0.3: build
+them from `bindings/java`, `bindings/android`, `bindings/apple` and
+`bindings/flutter`. Publishing to Maven Central / pub.dev needs credentials
+and is a documented manual step ([`docs/JAVA_MOBILE.md`](docs/JAVA_MOBILE.md) §12).
 
 <details open>
 <summary>C</summary>
@@ -195,6 +217,67 @@ s.close();
 through `koffi`; Deno/Edge/browser use the WASM fallback in `wasm/`.
 </details>
 
+<details>
+<summary>Java (JDK 22+, Panama FFM)</summary>
+
+```java
+long[] w = {1, 2, 3, 4};
+try (Wccs c = new Wccs(w, /*L=*/3, /*betaQ=*/0, /*alphaQ=*/0,
+                        /*R=*/1000, /*seed=*/42, /*streamId=*/0)) {
+    int idx = c.sample();
+    int[] batch = new int[64];
+    c.sampleBatch(batch);          // one FFM boundary crossing
+}
+```
+
+`cd bindings/java && mvn test` with `WCCS_LIBRARY_PATH` pointing at the shared
+library. `tools/jextract_java.sh` is the official ABI generator.
+</details>
+
+<details>
+<summary>Kotlin / Java (Android)</summary>
+
+```kotlin
+Wccs(longArrayOf(1, 2, 3, 4), /*L=*/3, /*betaQ=*/0, /*alphaQ=*/0,
+     /*R=*/1000, /*seed=*/42, /*streamId=*/0).use { c ->
+    val idx = c.sample()
+    val batch = IntArray(64).also { c.sampleBatch(it) }
+}
+```
+
+The AAR is **Prefab**: downstream CMake does
+`find_package(wccs REQUIRED CONFIG); target_link_libraries(app wccs::wccs)`.
+</details>
+
+<details>
+<summary>Swift (iOS / macOS)</summary>
+
+```swift
+let c = try Wccs(weights: [1, 2, 3, 4], L: 3, betaQ: 0, alphaQ: 0,
+                 R: 1000, seed: 42, streamId: 0)
+defer { c.close() }
+let idx = try c.sample()
+let batch = try c.sampleBatch(64)
+```
+</details>
+
+<details>
+<summary>Dart (Flutter)</summary>
+
+```dart
+final c = Wccs(weights: [1, 2, 3, 4], L: 3, R: 1000, seed: 42);
+try {
+  final idx = c.sample();
+  final batch = c.sampleBatch(64);
+} finally {
+  c.dispose();
+}
+```
+</details>
+
+> None of these bindings expose `wccs_new` (RNG injection): the JVM, Android,
+> Swift and Dart layers must not own the PRNG, otherwise L2 is lost.
+
 ### Random source injection
 
 `wccs_new` accepts a `wccs_rng_t { void *ctx; uint64_t (*next_u64)(void*) }`.
@@ -220,7 +303,7 @@ both produce the same sequence.
 
 ## Tests
 
-C core test matrix (`work.md` §5.1), 48 802 assertions, 0 failures:
+C core test matrix (`work.md` §5.1), 49 012 assertions, 0 failures:
 
 - reproducibility (2 000 draws × 2 contexts)
 - cooldown violation (`L=1`, 20 000 draws)
@@ -230,6 +313,7 @@ C core test matrix (`work.md` §5.1), 48 802 assertions, 0 failures:
 - boundaries (`n=1`, `L=0`, `L>n`, `total=0`, `beta_q=2^32`)
 - error codes, credit-rebuild determinism, helpers
 - stream-conflict detector (duplicate key, serial reuse, distinct keys)
+- `wccs_sample_batch` equals N single draws and advances `step` by N
 - 32-bit capacity guard (`size_t` overflow rejected, not truncated)
 
 Cross-language fixed vector (`work.md` §5.2):
@@ -253,18 +337,24 @@ python tests/run_cross_lang.py
 | C# | ✅ matches |
 | Node CJS | ✅ matches |
 | Node ESM | ✅ matches |
+| Java (FFM) | ✅ matches — `bindings/java`, CI `java` job |
+| Android (JNI) | ✅ matches — `python tools/verify_android_jni.py` |
+| Swift | ✅ matches — `bindings/apple`, CI `apple` job |
+| Dart (Flutter) | ✅ matches — `bindings/flutter`, CI `flutter` job |
 
 Per-language suites: `ctest`, `cargo test`, `python -m unittest discover -s
 bindings/python/tests`, `dotnet run --project bindings/csharp/Wccs.Tests`,
-`npm test`.
+`npm test`, `mvn test` (Java), `swift test` (Apple), `flutter test` (Dart).
 
 ## CI & release
 
-`.github/workflows/ci.yml` runs a version gate plus five stages:
+`.github/workflows/ci.yml` runs a version gate plus these jobs:
 
 0. **version gate** — [`VERSION`](VERSION) is the single source of truth.
    CI checks that `bindings/python/pyproject.toml`,
-   `bindings/rust/Cargo.toml` and `bindings/node/package.json` all match it.
+   `bindings/rust/Cargo.toml`, `bindings/node/package.json`,
+   `bindings/java/pom.xml`, `bindings/android/build.gradle.kts` and
+   `bindings/flutter/pubspec.yaml` all match it.
    On a tag it additionally requires `v<tag> == VERSION`; if they disagree the
    job fails and **nothing is built or published**. (`CMakeLists.txt` reads
    `VERSION` directly, so the C/C++ SDK cannot drift.)
@@ -272,8 +362,16 @@ bindings/python/tests`, `dotnet run --project bindings/csharp/Wccs.Tests`,
 2. **core32** — i686 Linux (`-m32` with multilib) and x86 Windows (`-A Win32`);
    the same `ctest` matrix runs on 32-bit and must match the L2 vector
 3. **bindings** — same 64-bit matrix, all six languages + `run_cross_lang.py`
-4. **wasm** — Emscripten build of the C core, uploaded as an artifact
-5. **package** — only on a matching `v*` tag or a manual run. Builds:
+4. **java** — `tools/check_java_ffi.py` (FFM table vs `wccs.h`) and
+   `mvn test` on JDK 22, asserting the L2 vector
+5. **android** — host-JVM JNI vector via `tools/verify_android_jni.py`, then
+   an NDK cross-build for `arm64-v8a` / `x86_64` / `armeabi-v7a` with
+   `readelf -lW` rejecting any non-16 KB `LOAD` alignment
+6. **apple** — macOS 15: `swift test` plus `tools/build_xcframework.sh`
+   (device arm64 + simulator arm64/x86_64, static)
+7. **flutter** — Flutter stable: `flutter test` against a host `libwccs.so`
+8. **wasm** — Emscripten build of the C core, uploaded as an artifact
+9. **package** — only on a matching `v*` tag or a manual run. Builds:
    - C/C++ SDK (`cmake --install` layout: lib, headers, `wccs.pc`, CMake config)
    - Python wheel with the native library bundled next to `wccs/__init__.py`
    - npm root tarball plus one platform package per OS
@@ -281,23 +379,24 @@ bindings/python/tests`, `dotnet run --project bindings/csharp/Wccs.Tests`,
      `-linux-ia32`, `-darwin-arm64`)
    - C# assembly plus its native dependency
    - self-contained Rust crate (C source vendored under `vendor/`)
-6. **package-32bit** — Windows x86 and Linux i686 libraries built on Ubuntu
-   (MinGW cross-compile + `-m32`), with their `win32` / `manylinux_i686`
-   wheels, npm `ia32` packages and NuGet `win-x86` / `linux-x86` runtimes
-7. **release** — on a matching `v*` tag, publishes every platform bundle and
-   the WASM output to a GitHub Release.
-8. **publish** — four idempotent jobs (PyPI, npm, NuGet, crates.io) run on the
-   same tag and read their tokens from the `release` environment.
+10. **package-32bit** — Windows x86 and Linux i686 libraries built on Ubuntu
+    (MinGW cross-compile + `-m32`), with their `win32` / `manylinux_i686`
+    wheels, npm `ia32` packages and NuGet `win-x86` / `linux-x86` runtimes
+11. **release** — on a matching `v*` tag, publishes every platform bundle,
+    the WASM output, `wccs-java.jar`, the Android AAR,
+    `WccsC.xcframework.zip`, `Wccs-pod.zip` and the Flutter sources.
+12. **publish** — four idempotent jobs (PyPI, npm, NuGet, crates.io) run on
+    the same tag and read their tokens from the `release` environment.
 
 A plain push to `main` stops after the tests, so day-to-day commits stay fast.
 
 Cut a release with:
 
 ```bash
-# 1. bump VERSION and the three package manifests to the same value
+# 1. bump VERSION and every package manifest to the same value
 # 2. commit, then tag with that exact version
-git tag -a v1.0.2 -m "WCCS 1.0.2 (C ABI 1)"
-git push origin main v1.0.2
+git tag -a v1.0.3 -m "WCCS 1.0.3 (C ABI 1, Java + mobile)"
+git push origin main v1.0.3
 ```
 
 Registry publication is automated but idempotent: every publish job skips a
@@ -327,12 +426,17 @@ bindings/rust/              FFI + safe wrapper (builds C from source)
 bindings/python/            ctypes package
 bindings/csharp/            [LibraryImport] P/Invoke
 bindings/node/              koffi FFI (CJS+ESM) + WASM fallback
-docs/                       ABI, behaviour contract, review checklist
+bindings/java/              Panama FFM binding (JDK 22+)
+bindings/android/           Prefab AAR + JNI bridge
+bindings/apple/             XCFramework + SPM/CocoaPods + Swift wrapper
+bindings/flutter/           dart:ffi plugin (Android + iOS)
+docs/                       ABI, behaviour contract, Java/mobile guide, checklist
 single_header/              amalgamated single-header build (no build system)
 single_source/              amalgamated single-source build (no build system)
-tools/                      amalgamation generator (keeps the core single-source)
+tools/                      amalgamation, vendored-source sync, FFM/JNI checks
 work.md                     design manual (English, condensed)
 work.zh.md                  original Chinese manual (long form, reference)
+work1.md                    Java/mobile brief (source of docs/JAVA_MOBILE.md)
 ```
 
 ## Single-file drop-in
