@@ -278,7 +278,18 @@ jobs:
       - name: Unit tests (L2 fixed vector)
         env:
           WCCS_LIBRARY_PATH: ${{ github.workspace }}/build/libwccs.so
-        run: mvn -q -f bindings/java/pom.xml test
+        run: |
+          set -o pipefail
+          mkdir -p build
+          mvn -f bindings/java/pom.xml test 2>&1 | tee build/mvn-test.log
+
+      - name: Maven failure diagnostics
+        if: failure()
+        run: |
+          python3 tools/ci_tail.py build/mvn-test.log 120
+          for f in bindings/java/target/surefire-reports/*.txt; do
+            [ -f "$f" ] && python3 tools/ci_tail.py "$f" 60
+          done
 
       - name: Package JAR
         env:
@@ -331,7 +342,13 @@ jobs:
 
       - name: Assemble Prefab AAR
         working-directory: bindings/android
-        run: gradle --no-daemon --stacktrace assembleRelease
+        run: |
+          set -o pipefail
+          gradle --no-daemon --stacktrace assembleRelease 2>&1 | tee gradle.log
+
+      - name: Gradle failure diagnostics
+        if: failure()
+        run: python3 tools/ci_tail.py bindings/android/gradle.log 200
 
       - name: Verify 16 KB page alignment
         shell: bash
@@ -380,7 +397,13 @@ jobs:
 
       - name: swift test (L2 fixed vector)
         working-directory: bindings/apple
-        run: swift test
+        run: |
+          set -o pipefail
+          swift test 2>&1 | tee swift-test.log
+
+      - name: Swift failure diagnostics
+        if: failure()
+        run: python3 tools/ci_tail.py bindings/apple/swift-test.log 150
 
       - name: Build XCFramework + distribution artefacts
         run: bash tools/build_xcframework.sh

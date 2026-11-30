@@ -104,6 +104,11 @@ final class WccsFfi {
     private static Object call(MethodHandle mh, Object... args) {
         try {
             return mh.invokeWithArguments(args);
+        } catch (RuntimeException | Error e) {
+            // WrongThreadException (confined Arena misuse) and other runtime
+            // failures must reach the caller unchanged; wrapping them in
+            // LinkageError would hide the documented cross-thread contract.
+            throw e;
         } catch (Throwable t) {
             throw new LinkageError("WCCS FFM downcall failed", t);
         }
